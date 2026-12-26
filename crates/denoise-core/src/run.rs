@@ -693,9 +693,14 @@ mod tests {
 
     /// `(with the checkerboard model, with a plain model)` phase energy of a deep-violet patch whose blue is `blue`.
     fn violet(cell: [u8; 4], blue: f32, clip: Option<f32>) -> (f32, f32) {
+        patch_energy(cell, [0.6, 0.02, blue], clip)
+    }
+
+    /// `(with the checkerboard model, with a plain model)` phase energy of a `patch` (RGB) on a grey background.
+    fn patch_energy(cell: [u8; 4], patch: [f32; 3], clip: Option<f32>) -> (f32, f32) {
         let layout = Layout::from_cell(cell).unwrap();
         let (w, h) = (96usize, 96usize);
-        let m = patch_mosaic(w, h, cell, [0.4, 0.4, 0.4], [0.6, 0.02, blue]);
+        let m = patch_mosaic(w, h, cell, [0.4, 0.4, 0.4], patch);
         let mut p = params(32, 8, Gain::None);
         p.clip = clip;
         let run = |r: &dyn TileRunner| denoise_bayer(&m, w, h, layout, r, &p, &Control::default()).unwrap();
@@ -712,6 +717,33 @@ mod tests {
             let (got, plain) = violet([0, 1, 1, 2], blue, Some(0.99));
             assert!(got <= plain + 1e-6, "blue {blue}: phase energy {got} above the plain cells' {plain}");
         }
+    }
+
+    #[test]
+    fn partly_near_white_saturated_cells_lose_part_of_the_checkerboard() {
+        // Below 90 % of clip the near-white weight is partial (about 0.33, 0.73 and 0.98 at blue 0.80, 0.84 and 0.88),
+        // and protection blends toward the plain cells by that weight, so a share of the checkerboard is left: less
+        // than without protection, and less the closer blue is to white.
+        let mut last = f32::INFINITY;
+        for blue in [0.80, 0.84, 0.88, 0.90] {
+            let (bare, plain) = violet([0, 1, 1, 2], blue, None);
+            assert!(bare > plain + 0.01, "blue {blue}: the stand-in adds no checkerboard ({bare} vs {plain})");
+            let (got, _) = violet([0, 1, 1, 2], blue, Some(0.99));
+            assert!(got < bare, "blue {blue}: protection left phase energy {got}, not below unprotected {bare}");
+            assert!(got <= last + 1e-6, "blue {blue}: phase energy {got} rose from {last} as blue neared white");
+            last = got;
+        }
+    }
+
+    #[test]
+    fn partly_saturated_near_white_cells_lose_part_of_the_checkerboard() {
+        // darkest sample at 10 % of the brightest is halfway along the saturation ramp, so about half the
+        // checkerboard is removed
+        let patch = [0.9, 0.09, 0.09];
+        let (bare, plain) = patch_energy([0, 1, 1, 2], patch, None);
+        assert!(bare > plain + 0.01, "the stand-in adds no checkerboard ({bare} vs {plain})");
+        let (got, _) = patch_energy([0, 1, 1, 2], patch, Some(0.99));
+        assert!(got < bare, "protection left phase energy {got}, not below unprotected {bare}");
     }
 
     #[test]
